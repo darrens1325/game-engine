@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RPG Engine</title>
+<link rel="icon" type="image/png" href="data:,">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #111; }
+#game-container {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    margin: 0 auto;
+}
+#canvas {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100vw;
+    height: 100vh;
+    image-rendering: pixelated;
+    outline: none;
+}
+#loading {
+    position: absolute;
+    top: 50%; left: 50%;
+    transform: translate(-50%, -50%);
+    color: #fff;
+    font-family: monospace;
+    font-size: 18px;
+    z-index: 10;
+}
+#loading.hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="game-container">
+    <canvas id="canvas" tabindex="1"></canvas>
+    <div id="loading">Loading...</div>
+</div>
+<script>
+function _loadFromBase64(b64) {
+    // Decode URL-safe base64
+    var std = b64.replace(/-/g, '+').replace(/_/g, '/');
+    while (std.length % 4) std += '=';
+    var binStr = atob(std);
+    var bytes = new Uint8Array(binStr.length);
+    for (var i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+
+    // Decompress deflate-raw
+    var ds = new DecompressionStream('deflate-raw');
+    var writer = ds.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    var reader = ds.readable.getReader();
+    var chunks = [];
+    function readChunk() {
+        reader.read().then(function(result) {
+            if (result.done) {
+                var totalLen = 0;
+                for (var j = 0; j < chunks.length; j++) totalLen += chunks[j].length;
+                var all = new Uint8Array(totalLen);
+                var off = 0;
+                for (var j = 0; j < chunks.length; j++) { all.set(chunks[j], off); off += chunks[j].length; }
+                var ptr = Module._malloc(all.length);
+                Module.HEAPU8.set(all, ptr);
+                Module._loadGameDataBinary(ptr, all.length);
+                Module._free(ptr);
+                document.getElementById('canvas').focus();
+            } else {
+                chunks.push(result.value);
+                readChunk();
+            }
+        }).catch(function(err) {
+            console.error('Failed to load from URL:', err);
+        });
+    }
+    readChunk();
+}
+
+var Module = {
+    canvas: (function() {
+        var c = document.getElementById('canvas');
+        c.addEventListener('webglcontextlost', function(e) { e.preventDefault(); }, false);
+        return c;
+    })(),
+    onRuntimeInitialized: function() {
+        document.getElementById('loading').classList.add('hidden');
+
+        // Full page: backbuffer matches viewport (Emscripten/SDL)
+        function resizeCanvasToWindow() {
+            if (!Module.setCanvasSize) return;
+            var w = window.innerWidth, h = window.innerHeight;
+            if (w > 0 && h > 0) Module.setCanvasSize(w, h);
+        }
+        resizeCanvasToWindow();
+        window.addEventListener('resize', resizeCanvasToWindow);
+
+        var hashData = window.location.hash.slice(1);
+        if (!hashData) {
+            // Fallback: check ?data= query param
+            hashData = new URLSearchParams(window.location.search).get('data');
+        }
+        if (hashData) {
+            _loadFromBase64(hashData);
+        } else {
+            // No data - show SDL2 chunk input screen
+            Module._showChunkInput();
+        }
+    }
+};
+
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>
